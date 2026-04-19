@@ -1,0 +1,2371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+	:root {
+		--viewer-bg: rgb(6,10,14);
+		--viewer-fg: rgb(245,248,250);
+		--viewer-font: monospace;
+	}
+
+	html,
+	body {
+		margin: 0;
+		padding: 0;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		background: var(--viewer-bg);
+		color: var(--viewer-fg);
+		font-family: var(--viewer-font);
+	}
+
+	body {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	canvas {
+		display: block;
+		width: 100vw;
+		height: 100vh;
+		background: var(--viewer-bg);
+	}
+</style>
+</head>
+<body>
+<canvas id="view" width="{{.Width}}" height="{{.Height}}"></canvas>
+<script>
+const compressedViewerDocument = {{.Data}};
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d");
+const rootStyle = getComputedStyle(document.documentElement);
+const viewerBackgroundColor =
+	rootStyle.getPropertyValue("--viewer-bg").trim();
+const viewerTextColor =
+	rootStyle.getPropertyValue("--viewer-fg").trim();
+const viewerFontFamily =
+	rootStyle.getPropertyValue("--viewer-font").trim();
+
+let viewerData = null;
+let viewerPalette = null;
+let baseMapCanvas = null;
+let itemStackSlots = null;
+let mapLayout = null;
+let viewWidth = 0;
+let viewHeight = 0;
+let controlsBoxLayout = null;
+let projectileSegmentMaxDuration = 0;
+
+// Player and powerup bit flags.
+const flagSG = 1;
+const flagNG = 2;
+const flagSSG = 4;
+const flagSNG = 8;
+const flagGL = 16;
+const flagRL = 32;
+const flagLG = 64;
+const flagQuad = 128;
+const flagRing = 256;
+const flagPent = 512;
+
+// Font configuration.
+const fontFamily = viewerFontFamily;
+const fontWeightBold = "bold";
+
+const headerClockFontSize = 24;
+const headerMapFontSize = 16;
+const headerScoreFontSize = 14;
+const headerScoreTeamFontSize = 16;
+const headerRowFontSize = 14;
+const controlsFontSize = 13;
+const mapLabelFontSize = 14;
+const playerNameFontSize = 14;
+
+const headerClockFont =
+	`${fontWeightBold} ${headerClockFontSize}px ${fontFamily}`;
+const headerMapFont = `${headerMapFontSize}px ${fontFamily}`;
+const headerScoreFont = `${headerScoreFontSize}px ${fontFamily}`;
+const headerScoreTeamFont = `${headerScoreTeamFontSize}px ${fontFamily}`;
+const headerRowFont = `${headerRowFontSize}px ${fontFamily}`;
+const controlsFont = `${controlsFontSize}px ${fontFamily}`;
+const mapLabelFont = `${mapLabelFontSize}px ${fontFamily}`;
+const playerNameFont =
+	`${fontWeightBold} ${playerNameFontSize}px ${fontFamily}`;
+
+// Shared theme colors.
+const themeBackgroundColor = viewerBackgroundColor;
+const themeTextColor = viewerTextColor;
+const themeMutedTextColor = "rgba(210,220,230,0.9)";
+const themeHeaderFillColor = "rgba(4,8,12,0.65)";
+const themeHeaderStrokeColor = "rgba(170,205,225,0.45)";
+const themeControlsStrokeColor = "rgba(170,205,225,0.35)";
+const themeBadgeFillColor = "rgba(4,8,12,0.9)";
+const themeTimedBadgeFillColor = "rgba(18,20,24,0.9)";
+const themeBackpackFillColor = "rgba(10,12,18,0.9)";
+const themeTimedTextColor = "rgba(150,156,162,1)";
+const themeTimerBorderColor = "rgba(120,126,132,0.8)";
+const themeMarkerOutlineColor = "rgba(255,255,255,0.4)";
+const colorDeadPlayer = "rgb(150,150,150)";
+const colorRocketLauncher = "rgb(255,110,110)";
+const colorLightningGun = "rgb(110,235,255)";
+const colorQuad = "rgb(90,170,255)";
+const colorPent = "rgb(255,90,90)";
+const colorRing = "rgb(255,220,90)";
+const colorMegaHealth = "rgb(120,255,210)";
+const colorRedArmor = "rgb(255,120,120)";
+const colorYellowArmor = "rgb(255,220,90)";
+const colorGreenArmor = "rgb(110,214,140)";
+const colorItemDefault = "rgb(220,230,240)";
+const markerStrokeWidth = 2;
+
+// Header layout.
+const headerHeight = 98;
+const headerSummaryY = 24;
+const headerClockY = 54;
+const headerMapY = 78;
+const headerRowStartY = 24;
+const headerRowStepY = 18;
+const headerPlayerNameWidth = 96;
+const headerFragsWidth = 28;
+const headerArmorHealthWidth = 60;
+const headerWeaponWidth = 36;
+const headerPowerupWidth = 18;
+const headerColumnGap = 12;
+const headerCenterGap = 40;
+const headerBoxPaddingX = 12;
+
+// Item and player overlay layout.
+const itemBadgeHeight = 24;
+const itemBadgePaddingX = 6;
+const itemBadgeOffsetY = 13;
+const itemClusterProximity = 96;
+const itemVerticalStep = 40;
+const itemHorizontalStepBias = 24;
+const tempEntitySpike = 0;
+const tempEntitySuperSpike = 1;
+const tempEntityGunshot = 2;
+const tempEntityExplosion = 3;
+const tempEntityTarExplosion = 4;
+const tempEntityLightning1 = 5;
+const tempEntityLightning2 = 6;
+const tempEntityLightning3 = 9;
+const tempEntityTeleport = 11;
+const tempEntityBlood = 12;
+const tempEntityLightningBlood = 13;
+const teleportEffectDuration = 0.5;
+const teleportEffectRadius = 13;
+const teleportEffectColor = "rgba(245,245,255,1)";
+const teleportEffectCenterAlpha = 0.22;
+const teleportEffectParticleAlpha = 0.9;
+const teleportEffectGridCols = 12;
+const teleportEffectGridRows = 8;
+const teleportEffectSpreadX = 1.0;
+const teleportEffectSpreadY = 0.68;
+const teleportEffectJitter = 0.18;
+const teleportEffectFillThreshold = 0.62;
+const teleportEffectMinParticleSize = 0.62;
+const teleportEffectParticleSizeRange = 0.18;
+const tempBloodEffectDuration = 0.8;
+const tempImpactEffectDuration = 0.28;
+const tempExplosionEffectDuration = 0.35;
+const tempBeamEffectDuration = 0.16;
+const tempEntityEffectMaxDuration = Math.max(
+	teleportEffectDuration,
+	tempBloodEffectDuration,
+	tempImpactEffectDuration,
+	tempExplosionEffectDuration,
+	tempBeamEffectDuration,
+);
+const lightningBeamSeedOffset = 17;
+const lightningBeamMinSegments = 8;
+const lightningBeamMaxSegments = 30;
+const lightningBeamSegmentDivisor = 9;
+const lightningBeamMinAmplitude = 3;
+const lightningBeamMaxAmplitude = 9;
+const lightningBeamAmplitudeDivisor = 24;
+const sparkBurstAngleFactor = 0.173;
+const sparkBurstStartFactor = 0.017;
+const sparkBurstEndFactor = 0.023;
+const explosionMatchTimeWindow = 0.08;
+const explosionMatchDistance = 48;
+const projectileLength = 7;
+const projectileWidth = 2;
+const projectileTailAlpha = 0.18;
+const projectileTailProgressOffset = 0.12;
+const projectileDirectionFallbackThreshold = 0.75;
+const projectileDirectionFallbackAngle = Math.PI / 4;
+const projectileBodyCenterOffset = 0.6;
+const projectileBodyHalfLength = 0.5;
+const projectileNoseHalfWidth = 0.8;
+const projectileHighlightHalfWidth = 0.45;
+const projectileHighlightStart = 0.15;
+const projectileHighlightEnd = 0.18;
+const grenadeProjectileRadius = 2.6;
+const grenadeProjectileTailAlpha = 0.1;
+const grenadeStripeHalfWidth = 0.95;
+const grenadeStripeHalfLength = 0.45;
+const grenadeHighlightOffset = 0.9;
+const grenadeHighlightSideOffset = 0.5;
+const grenadeHighlightRadiusScale = 0.42;
+const damageEffectDuration = 0.7;
+const damageEffectRise = 22;
+const damageEffectFont = `bold 16px ${fontFamily}`;
+const playerFOVLength = 38;
+const playerFOVHalfAngle = Math.PI / 7;
+const playerFOVAlpha = 0.42;
+const playerFOVInnerAlpha = 0.8;
+const playerFOVColorLift = 0.12;
+const playerFOVInnerColorLift = 0.32;
+const playerMarkerRadius = 8;
+const playerPowerupGlowRadius = 22;
+const playerPowerupGlowAlpha = 0.72;
+const playerLabelOffsetX = 18;
+const playerLabelOffsetY = 0;
+const deathEffectDuration = 2.3;
+const tempBloodDefaultRadius = 10;
+const tempBloodDefaultAlpha = 0.34;
+const tempBloodHeavyRadius = 14;
+const tempBloodHeavyAlpha = 0.42;
+const tempBloodLightningRadius = 18;
+const tempBloodLightningAlpha = 0.5;
+const tempBloodHeavyCountThreshold = 10;
+const tempImpactDefaultRadius = 11;
+const tempImpactDefaultAlpha = 0.28;
+const tempImpactDefaultSparks = 5;
+const tempImpactDefaultColor = "rgba(255,220,140,1)";
+const tempImpactGunshotRadius = 9;
+const tempImpactGunshotAlpha = 0.24;
+const tempImpactGunshotSparks = 4;
+const tempImpactGunshotColor = "rgba(220,220,220,1)";
+const tempImpactSuperSpikeRadius = 13;
+const tempImpactSuperSpikeAlpha = 0.32;
+const tempImpactSuperSpikeSparks = 6;
+const tempImpactSuperSpikeColor = "rgba(255,210,120,1)";
+const tempExplosionRocketRadius = 24;
+const tempExplosionRocketInnerColor = "rgba(255,230,150,1)";
+const tempExplosionRocketOuterColor = "rgba(220,80,30,1)";
+const tempExplosionGrenadeRadius = 20;
+const tempExplosionGrenadeInnerColor = "rgba(255,215,120,1)";
+const tempExplosionGrenadeOuterColor = "rgba(165,90,35,1)";
+const tempExplosionTarRadius = 22;
+const tempExplosionTarInnerColor = "rgba(255,190,110,1)";
+const tempExplosionTarOuterColor = "rgba(120,40,20,1)";
+const tempBeamWidth = 3;
+const tempBeamCoreWidth = 1.5;
+const tempBeamDefaultColor = "rgba(120,180,255,1)";
+const tempBeamDefaultCoreColor = "rgba(240,245,255,1)";
+const tempBeamType2Color = "rgba(120,220,255,1)";
+const tempBeamType2CoreColor = "rgba(235,250,255,1)";
+const tempBeamType3Color = "rgba(170,130,255,1)";
+const tempBeamType3CoreColor = "rgba(245,235,255,1)";
+
+// Viewport and seek behavior.
+const viewportPadding = 12;
+const seekStepSeconds = 5;
+const seekLargeStepSeconds = 30;
+
+// Base map raster colors.
+const mapBaseRed = 6;
+const mapBaseGreen = 10;
+const mapBaseBlue = 14;
+const mapBaseAlpha = 255;
+const mapFillAlpha = 0.95 * 255;
+const mapColorLift = 0.12;
+const mapContourDarken = 0.65;
+const mapContourAlpha = 220;
+
+// Controls overlay layout.
+const controlsLineHeight = 18;
+const controlsPaddingX = 10;
+const controlsPaddingY = 8;
+const controlsColumnGap = 14;
+const controlsMargin = 12;
+const controlsTextBaselineOffset = 13;
+const controlsEntries = [
+	["S", "scores"],
+	["Space", "pause"],
+	["Left", "-5s"],
+	["Right", "+5s"],
+	["Down", "-30s"],
+	["Up", "+30s"],
+];
+
+// Marker shape tuning.
+const squareMarkerRadiusScale = 0.85;
+const squareMarkerMinRadius = 6;
+const squareMarkerCornerDivisor = 3;
+
+// Runtime state.
+let showScores = true;
+let paused = false;
+let currentTime = 0;
+let lastFrameMs = 0;
+let frameScheduled = false;
+let lastTimeQueryValue = "";
+
+// Coordinates and viewport.
+function worldToBasePixel(x, y) {
+	const spanX = Math.max(viewerData.b.x1 - viewerData.b.x0, 1);
+	const spanY = Math.max(viewerData.b.y1 - viewerData.b.y0, 1);
+	const nx = (x - viewerData.b.x0) / spanX;
+	const ny = (y - viewerData.b.y0) / spanY;
+	let px = nx * (viewerData.w - 1);
+	let py = (1 - ny) * (viewerData.h - viewerData.hh - 1);
+	if (viewerData.ro) {
+		px = ny * (viewerData.w - 1);
+		py = nx * (viewerData.h - viewerData.hh - 1);
+	}
+	return {x: Math.round(px), y: Math.round(py) + viewerData.hh};
+}
+
+function worldToPixel(x, y) {
+	const base = worldToBasePixel(x, y);
+	return {
+		x: Math.round(
+			mapLayout.x + (base.x / Math.max(viewerData.w, 1)) * mapLayout.width,
+		),
+		y: Math.round(
+			mapLayout.y + (base.y / Math.max(viewerData.h, 1)) * mapLayout.height,
+		),
+	};
+}
+
+function updateCanvasLayout() {
+	const dpr = Math.max(1, window.devicePixelRatio || 1);
+	viewWidth = window.innerWidth;
+	viewHeight = window.innerHeight;
+	canvas.width = Math.round(viewWidth * dpr);
+	canvas.height = Math.round(viewHeight * dpr);
+	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+	const availWidth = Math.max(1, viewWidth - viewportPadding * 2);
+	const availHeight = Math.max(1, viewHeight - viewportPadding * 2);
+	const scale = Math.min(
+		availWidth / Math.max(viewerData.w, 1),
+		availHeight / Math.max(viewerData.h, 1),
+	);
+	const mapWidth = Math.max(1, Math.round(viewerData.w * scale));
+	const mapHeight = Math.max(1, Math.round(viewerData.h * scale));
+
+	mapLayout = {
+		x: Math.round((viewWidth - mapWidth) / 2),
+		y: Math.round((viewHeight - mapHeight) / 2),
+		width: mapWidth,
+		height: mapHeight,
+	};
+}
+
+async function decodeData() {
+	const binary = atob(compressedViewerDocument);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) {
+		bytes[i] = binary.charCodeAt(i);
+	}
+	const stream = new Blob([bytes])
+		.stream()
+		.pipeThrough(new DecompressionStream("gzip"));
+	const text = await new Response(stream).text();
+	viewerData = JSON.parse(text);
+	viewerPalette = viewerData.tc;
+	viewerData.pr = (viewerData.pr || []).slice().sort((a, b) => a.t - b.t);
+	viewerData.te = (viewerData.te || []).slice().sort((a, b) => a.t - b.t);
+	viewerData.da = (viewerData.da || []).slice().sort((a, b) => a.t - b.t);
+	viewerData.de = (viewerData.de || []).slice().sort((a, b) => a.t - b.t);
+	projectileSegmentMaxDuration = 0;
+	for (const projectileSegment of viewerData.pr) {
+		projectileSegmentMaxDuration = Math.max(
+			projectileSegmentMaxDuration,
+			Math.max(0, projectileSegment.e - projectileSegment.t),
+		);
+	}
+	for (const tempEntity of viewerData.te) {
+		if (
+			tempEntity.k !== tempEntityExplosion &&
+			tempEntity.k !== tempEntityTarExplosion
+		) {
+			continue;
+		}
+		tempEntity.w = matchedExplosionWeapon(tempEntity);
+	}
+	itemStackSlots = buildItemStackSlots();
+	controlsBoxLayout = measureControlsLayout();
+}
+
+function lowerBoundByTime(entries, time) {
+	let low = 0;
+	let high = entries.length;
+	while (low < high) {
+		const mid = (low + high) >> 1;
+		if (entries[mid].t < time) {
+			low = mid + 1;
+		} else {
+			high = mid;
+		}
+	}
+	return low;
+}
+
+function upperBoundByTime(entries, time) {
+	let low = 0;
+	let high = entries.length;
+	while (low < high) {
+		const mid = (low + high) >> 1;
+		if (entries[mid].t <= time) {
+			low = mid + 1;
+		} else {
+			high = mid;
+		}
+	}
+	return low;
+}
+
+// Time and URL state.
+function formatClock(seconds) {
+	const total = Math.max(0, Math.round(seconds));
+	const mins = Math.floor(total / 60);
+	const secs = total % 60;
+	return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+}
+
+function clampCurrentTime(seconds) {
+	if (seconds < viewerData.cs) {
+		return viewerData.cs;
+	}
+	if (seconds > viewerData.ce) {
+		return viewerData.ce;
+	}
+	return seconds;
+}
+
+function parseTimeParam(value) {
+	if (!value) {
+		return null;
+	}
+	if (/^\d{4}$/.test(value)) {
+		return Number(value.slice(0, 2)) * 60 + Number(value.slice(2, 4));
+	}
+	if (/^\d{6}$/.test(value)) {
+		return (
+			Number(value.slice(0, 2)) * 3600 +
+			Number(value.slice(2, 4)) * 60 +
+			Number(value.slice(4, 6))
+		);
+	}
+	if (/^\d+(\.\d+)?$/.test(value)) {
+		return Number(value);
+	}
+	const parts = value.split(":");
+	if (parts.length < 2 || parts.length > 3) {
+		return null;
+	}
+	let seconds = 0;
+	for (const part of parts) {
+		if (!/^\d+$/.test(part)) {
+			return null;
+		}
+		seconds = seconds * 60 + Number(part);
+	}
+	return seconds;
+}
+
+function currentTimeQueryValue() {
+	const total = Math.max(0, Math.round(currentTime));
+	const mins = Math.floor(total / 60);
+	const secs = total % 60;
+	return String(mins).padStart(2, "0") + String(secs).padStart(2, "0");
+}
+
+function updateTimeQuery(force = false) {
+	if (!force && !paused) {
+		return;
+	}
+	const queryValue = currentTimeQueryValue();
+	if (queryValue === lastTimeQueryValue) {
+		return;
+	}
+	const params = new URLSearchParams(window.location.search);
+	params.set("t", queryValue);
+	const query = params.toString();
+	const url =
+		window.location.pathname +
+		(query === "" ? "" : "?" + query) +
+		window.location.hash;
+	window.history.replaceState(null, "", url);
+	lastTimeQueryValue = queryValue;
+}
+
+function initialCurrentTime() {
+	const params = new URLSearchParams(window.location.search);
+	const value = params.get("t") || params.get("time");
+	const parsed = parseTimeParam(value);
+	if (parsed === null) {
+		return viewerData.cs;
+	}
+	return clampCurrentTime(parsed);
+}
+
+// Sample and label formatting.
+function weaponString(sample) {
+	let value = "-";
+	if ((sample.g & flagRL) && (sample.g & flagLG)) value = "RLG";
+	else if (sample.g & flagLG) value = "LG";
+	else if (sample.g & flagRL) value = "RL";
+	else if (sample.g & flagGL) value = "GL";
+	else if (sample.g & flagSNG) value = "SNG";
+	else if (sample.g & flagSSG) value = "SSG";
+	else if (sample.g & flagNG) value = "NG";
+	else if (sample.g & flagSG) value = "SG";
+	return value.padStart(3, " ");
+}
+
+function powerupString(sample) {
+	let out = "";
+	if (sample.g & flagQuad) out += "Q";
+	if (sample.g & flagPent) out += "P";
+	if (sample.g & flagRing) out += "R";
+	return out === "" ? " " : out;
+}
+
+function armorHealthString(sample) {
+	return String(sample.a) + "/" + String(sample.h);
+}
+
+function sampleAtOrBefore(samples, time) {
+	let lo = 0;
+	let hi = samples.length - 1;
+	let best = -1;
+	while (lo <= hi) {
+		const mid = (lo + hi) >> 1;
+		if (samples[mid].t <= time) {
+			best = mid;
+			lo = mid + 1;
+		} else {
+			hi = mid - 1;
+		}
+	}
+	return best >= 0 ? samples[best] : null;
+}
+
+function playerSampleAt(player, now) {
+	return sampleAtOrBefore(viewerData.s[player] || [], now);
+}
+
+function activeItemTimerAt(entity, now) {
+	const states = viewerData.t[String(entity)] || [];
+	for (let i = states.length - 1; i >= 0; i--) {
+		const state = states[i];
+		if (now < state.t || now >= state.e) continue;
+		return state;
+	}
+	return null;
+}
+
+function visibleBackpacksAt(now) {
+	return viewerData.bp.filter(backpack => {
+		return now >= backpack.s && now < backpack.h;
+	});
+}
+
+function playerTeamName(player) {
+	const value = ((viewerData.pt && viewerData.pt[player]) || "").trim();
+	return value === "" ? player : value;
+}
+
+function playerColor(team, player) {
+	return (
+		viewerPalette[player] ||
+		viewerPalette[team] ||
+		themeTextColor
+	);
+}
+
+function headerSummaryColor(teamName) {
+	return playerColor(teamName, teamName);
+}
+
+function displayItemCode(code) {
+	if (code === "QUAD") return "Q";
+	if (code === "PENT") return "P";
+	if (code === "RING") return "R";
+	return code;
+}
+
+function reservedItemLabelText(item) {
+	const code = displayItemCode(item.c);
+	if (!item.r || item.r <= 0) {
+		return code;
+	}
+	return code + " " + item.r;
+}
+
+function itemBorderColor(code, timerActive) {
+	if (timerActive) return themeTimerBorderColor;
+	if (code === "RL") return colorRocketLauncher;
+	if (code === "LG") return colorLightningGun;
+	if (code === "QUAD") return colorQuad;
+	if (code === "PENT") return colorPent;
+	if (code === "RING") return colorRing;
+	if (code === "MH") return colorMegaHealth;
+	if (code === "RA") return colorRedArmor;
+	if (code === "YA") return colorYellowArmor;
+	if (code === "GA") return colorGreenArmor;
+	return colorItemDefault;
+}
+
+function backpackBorderColor(weapon) {
+	return weapon === "RL" ? colorRocketLauncher : colorLightningGun;
+}
+
+function drawBadge(label, centerX, centerY, fillStyle, borderStyle, textStyle) {
+	const metrics = ctx.measureText(label);
+	const width = Math.round(metrics.width + itemBadgePaddingX * 2);
+	const textHeight =
+		metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+	const boxX = Math.round(centerX - width / 2);
+	const boxY = Math.round(centerY - itemBadgeOffsetY);
+	const textY =
+		boxY +
+		(itemBadgeHeight + textHeight) / 2 -
+		metrics.actualBoundingBoxDescent;
+
+	ctx.fillStyle = fillStyle;
+	ctx.fillRect(boxX, boxY, width, itemBadgeHeight);
+	ctx.fillStyle = borderStyle;
+	ctx.fillRect(boxX, boxY, width, 1);
+	ctx.fillRect(boxX, boxY + itemBadgeHeight - 1, width, 1);
+	ctx.fillRect(boxX, boxY, 1, itemBadgeHeight);
+	ctx.fillRect(boxX + width - 1, boxY, 1, itemBadgeHeight);
+	ctx.fillStyle = textStyle;
+	ctx.fillText(label, boxX + itemBadgePaddingX, textY);
+}
+
+function clusterBounds(cluster) {
+	let minX = viewerData.i[cluster[0]].x;
+	let maxX = viewerData.i[cluster[0]].x;
+	let minY = viewerData.i[cluster[0]].y;
+	let maxY = viewerData.i[cluster[0]].y;
+	let sumX = viewerData.i[cluster[0]].x;
+	let sumY = viewerData.i[cluster[0]].y;
+
+	for (let k = 1; k < cluster.length; k++) {
+		const item = viewerData.i[cluster[k]];
+		if (item.x < minX) minX = item.x;
+		if (item.x > maxX) maxX = item.x;
+		if (item.y < minY) minY = item.y;
+		if (item.y > maxY) maxY = item.y;
+		sumX += item.x;
+		sumY += item.y;
+	}
+
+	return {
+		minX,
+		maxX,
+		minY,
+		maxY,
+		anchorX: sumX / cluster.length,
+		anchorY: sumY / cluster.length,
+	};
+}
+
+function sortClusterItems(cluster, horizontal) {
+	cluster.sort((leftIndex, rightIndex) => {
+		const left = viewerData.i[leftIndex];
+		const right = viewerData.i[rightIndex];
+		if (horizontal) {
+			if (left.x === right.x) {
+				if (left.y === right.y) return left.c.localeCompare(right.c);
+				return left.y - right.y;
+			}
+			return left.x - right.x;
+		}
+		if (left.z === right.z) return left.c.localeCompare(right.c);
+		if (viewerData.ro) {
+			return left.z - right.z;
+		}
+		return right.z - left.z;
+	});
+}
+
+function setSingleItemSlot(slots, item) {
+	slots.set(item.e, {
+		index: 0,
+		count: 1,
+		horizontal: false,
+		anchorX: item.x,
+		anchorY: item.y,
+	});
+}
+
+function buildItemStackSlots() {
+	const slots = new Map();
+	const used = new Array(viewerData.i.length).fill(false);
+
+	for (let i = 0; i < viewerData.i.length; i++) {
+		if (used[i]) continue;
+		const cluster = [i];
+		used[i] = true;
+
+		for (let j = i + 1; j < viewerData.i.length; j++) {
+			if (used[j]) continue;
+			const dx = viewerData.i[i].x - viewerData.i[j].x;
+			const dy = viewerData.i[i].y - viewerData.i[j].y;
+			if (dx * dx + dy * dy > itemClusterProximity * itemClusterProximity) {
+				continue;
+			}
+			cluster.push(j);
+			used[j] = true;
+		}
+
+		if (cluster.length === 1) {
+			setSingleItemSlot(slots, viewerData.i[i]);
+			continue;
+		}
+
+		const bounds = clusterBounds(cluster);
+		const horizontal =
+			cluster.length === 2 &&
+			(bounds.maxX - bounds.minX) >= (bounds.maxY - bounds.minY);
+		sortClusterItems(cluster, horizontal);
+
+		for (let index = 0; index < cluster.length; index++) {
+			const item = viewerData.i[cluster[index]];
+			slots.set(item.e, {
+				index,
+				count: cluster.length,
+				horizontal,
+				anchorX: bounds.anchorX,
+				anchorY: bounds.anchorY,
+			});
+		}
+	}
+
+	return slots;
+}
+
+function itemStackOffset(slot, width) {
+	if (!slot || slot.count <= 1) {
+		return {x: 0, y: 0};
+	}
+	const horizontal = viewerData.ro ? !slot.horizontal : slot.horizontal;
+	if (horizontal) {
+		const stepX = Math.round(width * 0.75 + itemHorizontalStepBias);
+		const offsetX = ((slot.index * 2) - (slot.count - 1)) * stepX / 2;
+		return {x: Math.round(offsetX), y: 0};
+	}
+	const offsetY =
+		((slot.index * 2) - (slot.count - 1)) * itemVerticalStep / 2;
+	return {x: 0, y: Math.round(offsetY)};
+}
+
+// Header layout and rendering.
+function buildHeaderRows(now) {
+	const rows = [];
+	for (const player of viewerData.pl) {
+		const sample = playerSampleAt(player, now);
+		if (!sample) continue;
+		const team = playerTeamName(player);
+		rows.push({
+			teamKey: team.toLowerCase(),
+			playerKey: player.toLowerCase(),
+			player,
+			team,
+			frags: sample.f,
+			armorHealth: armorHealthString(sample),
+			weapon: weaponString(sample),
+			powerup: powerupString(sample),
+			color: playerColor(team, player),
+		});
+	}
+	rows.sort((a, b) =>
+		a.teamKey === b.teamKey
+			? a.playerKey.localeCompare(b.playerKey)
+			: a.teamKey.localeCompare(b.teamKey),
+	);
+	return rows;
+}
+
+function isDuelRows(rows, teamNames) {
+	return teamNames.length === 1 && rows.length === 2;
+}
+
+function splitRowsByTeam(rows) {
+	const teams = new Map();
+	for (const row of rows) {
+		if (!teams.has(row.team)) teams.set(row.team, []);
+		teams.get(row.team).push(row);
+	}
+	const teamNames = Array.from(teams.keys()).sort((a, b) =>
+		a.localeCompare(b),
+	);
+	if (isDuelRows(rows, teamNames)) {
+		return {
+			teamNames: [rows[0].player, rows[1].player],
+			leftRows: [rows[0]],
+			rightRows: [rows[1]],
+		};
+	}
+	return {
+		teamNames,
+		leftRows: teamNames.length > 0 ? teams.get(teamNames[0]) : [],
+		rightRows: teamNames.length > 1 ? teams.get(teamNames[1]) : [],
+	};
+}
+
+function buildHeaderSummary(leftRows, rightRows, teamNames) {
+	const leftScore = leftRows.reduce((sum, row) => sum + row.frags, 0);
+	const rightScore = rightRows.reduce((sum, row) => sum + row.frags, 0);
+	const leftTeam = teamNames[0] || "";
+	const rightTeam = teamNames[1] || "";
+	const leftName = leftTeam ? leftTeam.slice(0, 4) : "";
+	const rightName = rightTeam ? rightTeam.slice(0, 4) : "";
+	const leftScoreText = String(leftScore).padStart(3, " ");
+	const rightScoreText = String(rightScore).padEnd(3, " ");
+	return {
+		leftTeam,
+		rightTeam,
+		leftName,
+		rightName,
+		leftScoreText,
+		rightScoreText,
+	};
+}
+
+function measureHeaderSummaryWidth(summary) {
+	let width = 0;
+	if (summary.leftName) {
+		ctx.font = headerScoreTeamFont;
+		width += ctx.measureText(summary.leftName + " ").width;
+	}
+	ctx.font = headerScoreFont;
+	width += ctx.measureText(
+		summary.leftScoreText + " - " + summary.rightScoreText,
+	).width;
+	if (summary.rightName) {
+		ctx.font = headerScoreTeamFont;
+		width += ctx.measureText(" " + summary.rightName).width;
+	}
+	return width;
+}
+
+function measureHeaderCenter(summary) {
+	return {
+		summaryWidth: measureHeaderSummaryWidth(summary),
+	};
+}
+
+function buildHeaderColumns(summaryMeasure) {
+	const summaryLeftEdge = viewWidth / 2 - summaryMeasure.summaryWidth / 2;
+	const summaryRightEdge = viewWidth / 2 + summaryMeasure.summaryWidth / 2;
+	const left = {
+		powerupX: Math.round(summaryLeftEdge - headerCenterGap),
+	};
+	left.weaponX = left.powerupX - headerWeaponWidth - headerColumnGap;
+	left.armorHealthX =
+		left.weaponX - headerArmorHealthWidth - headerColumnGap;
+	left.fragsX = left.armorHealthX - headerFragsWidth - headerColumnGap;
+	left.playerX = left.fragsX - headerPlayerNameWidth - headerColumnGap;
+
+	const right = {
+		playerX: Math.round(
+			summaryRightEdge + headerCenterGap + headerPlayerNameWidth,
+		),
+	};
+	right.fragsX = right.playerX + headerColumnGap + headerFragsWidth;
+	right.armorHealthX =
+		right.fragsX + headerColumnGap + headerArmorHealthWidth;
+	right.weaponX = right.armorHealthX + headerColumnGap + headerWeaponWidth;
+	right.powerupX = right.weaponX + headerColumnGap + headerPowerupWidth;
+	return {left, right};
+}
+
+function buildHeaderLayout(summary) {
+	const center = measureHeaderCenter(summary);
+	const columns = buildHeaderColumns(center);
+	return {
+		center,
+		columns,
+		box: {
+			left: columns.left.playerX - headerBoxPaddingX,
+			width:
+				columns.right.powerupX -
+				columns.left.playerX +
+				headerBoxPaddingX * 2,
+		},
+	};
+}
+
+function drawHeaderBox(layout) {
+	ctx.fillStyle = themeHeaderFillColor;
+	ctx.fillRect(layout.box.left, 0, layout.box.width, headerHeight);
+	ctx.fillStyle = themeHeaderStrokeColor;
+	ctx.fillRect(layout.box.left, 0, layout.box.width, 1);
+	ctx.fillRect(layout.box.left, headerHeight - 1, layout.box.width, 1);
+	ctx.fillRect(layout.box.left, 0, 1, headerHeight);
+	ctx.fillRect(layout.box.left + layout.box.width - 1, 0, 1, headerHeight);
+}
+
+function drawHeaderCenter(now, summary, layout) {
+	ctx.fillStyle = themeTextColor;
+	ctx.font = headerClockFont;
+	ctx.textAlign = "center";
+	ctx.fillText(formatClock(now), viewWidth / 2, headerClockY);
+	ctx.font = headerMapFont;
+	ctx.fillText(viewerData.m || "", viewWidth / 2, headerMapY);
+
+	let cursor = viewWidth / 2 - layout.center.summaryWidth / 2;
+	ctx.textAlign = "left";
+	if (summary.leftName) {
+		ctx.font = headerScoreTeamFont;
+		ctx.fillStyle = headerSummaryColor(summary.leftTeam);
+		ctx.fillText(summary.leftName, cursor, headerSummaryY);
+		cursor += ctx.measureText(summary.leftName + " ").width;
+	}
+	ctx.font = headerScoreFont;
+	ctx.fillStyle = themeTextColor;
+	const scoreText = summary.leftScoreText + " - " + summary.rightScoreText;
+	ctx.fillText(scoreText, cursor, headerSummaryY);
+	cursor += ctx.measureText(scoreText).width;
+	if (summary.rightName) {
+		ctx.font = headerScoreTeamFont;
+		ctx.fillStyle = headerSummaryColor(summary.rightTeam);
+		ctx.fillText(" " + summary.rightName, cursor, headerSummaryY);
+	}
+}
+
+function drawHeaderRows(rows, columns, align) {
+	ctx.font = headerRowFont;
+	ctx.textAlign = align;
+	let rowY = headerRowStartY;
+	for (const row of rows) {
+		ctx.fillStyle = row.color;
+		ctx.fillText(row.player, columns.playerX, rowY);
+		ctx.fillStyle = themeTextColor;
+		ctx.fillText(String(row.frags).padStart(3, " "), columns.fragsX, rowY);
+		ctx.fillText(
+			row.armorHealth.padStart(7, " "),
+			columns.armorHealthX,
+			rowY,
+		);
+		ctx.fillStyle = weaponColor(row.weapon);
+		ctx.fillText(row.weapon, columns.weaponX, rowY);
+		drawHeaderPowerups(row.powerup, columns.powerupX, rowY, align);
+		rowY += headerRowStepY;
+	}
+}
+
+function powerupColor(ch) {
+	if (ch === "Q") return colorQuad;
+	if (ch === "P") return colorPent;
+	if (ch === "R") return colorRing;
+	return themeTextColor;
+}
+
+function weaponColor(weapon) {
+	if (weapon.includes("RL")) return colorRocketLauncher;
+	if (weapon.includes("LG")) return colorLightningGun;
+	return themeTextColor;
+}
+
+function drawHeaderPowerups(text, x, y, align) {
+	if (!text || text === " ") {
+		ctx.fillStyle = themeTextColor;
+		ctx.fillText(" ", x, y);
+		return;
+	}
+
+	if (align === "left") {
+		let cursor = x;
+		for (const ch of text) {
+			ctx.fillStyle = powerupColor(ch);
+			ctx.fillText(ch, cursor, y);
+			cursor += ctx.measureText(ch).width;
+		}
+		return;
+	}
+
+	let cursor = x;
+	for (let i = text.length - 1; i >= 0; i--) {
+		const ch = text[i];
+		const width = ctx.measureText(ch).width;
+		ctx.fillStyle = powerupColor(ch);
+		ctx.fillText(ch, cursor, y);
+		cursor -= width;
+	}
+}
+
+function drawHeader(now) {
+	ctx.textBaseline = "alphabetic";
+	const rows = buildHeaderRows(now);
+	const teams = splitRowsByTeam(rows);
+	const summary = buildHeaderSummary(
+		teams.leftRows,
+		teams.rightRows,
+		teams.teamNames,
+	);
+	const layout = buildHeaderLayout(summary);
+
+	drawHeaderBox(layout);
+	drawHeaderCenter(now, summary, layout);
+	drawHeaderRows(teams.leftRows, layout.columns.left, "left");
+	drawHeaderRows(teams.rightRows, layout.columns.right, "right");
+	ctx.textAlign = "left";
+}
+
+// Overlay rendering.
+function drawMapItems(now) {
+	ctx.font = mapLabelFont;
+	ctx.textBaseline = "alphabetic";
+
+	for (const item of viewerData.i) {
+		let label = displayItemCode(item.c);
+		const timer = activeItemTimerAt(item.e, now);
+		if (timer && timer.s) {
+			label += " " + Math.ceil(timer.e - now);
+		}
+		const reservedMetrics = ctx.measureText(reservedItemLabelText(item));
+		const reservedWidth = reservedMetrics.width + itemBadgePaddingX * 2;
+		const slot = itemStackSlots.get(item.e);
+		const anchor = worldToPixel(
+			slot && slot.count > 1 ? slot.anchorX : item.x,
+			slot && slot.count > 1 ? slot.anchorY : item.y,
+		);
+		const offset = itemStackOffset(slot, reservedWidth);
+		const borderStyle = itemBorderColor(item.c, timer !== null);
+		const fillStyle = timer ? themeTimedBadgeFillColor : themeBadgeFillColor;
+		const textStyle = timer ? themeTimedTextColor : borderStyle;
+		drawBadge(
+			label,
+			anchor.x + offset.x,
+			anchor.y + offset.y,
+			fillStyle,
+			borderStyle,
+			textStyle,
+		);
+	}
+}
+
+function drawBackpacks(now) {
+	for (const backpack of visibleBackpacksAt(now)) {
+		const pt = worldToPixel(backpack.x, backpack.y);
+		let label =
+			backpack.p && backpack.p !== ""
+				? backpack.w + " " + backpack.p
+				: backpack.w;
+		label += " " + Math.ceil(backpack.e - now);
+		const borderStyle = backpackBorderColor(backpack.w);
+		drawBadge(
+			label,
+			pt.x,
+			pt.y,
+			themeBackpackFillColor,
+			borderStyle,
+			borderStyle,
+		);
+	}
+}
+
+function drawPlayerLabelAt(x, y, player, color) {
+	const metrics = ctx.measureText(player);
+	const textHeight =
+		metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+	const textY =
+		y +
+		(textHeight / 2) -
+		metrics.actualBoundingBoxDescent +
+		playerLabelOffsetY;
+	ctx.fillStyle = color;
+	ctx.fillText(player, x + playerLabelOffsetX, textY);
+}
+
+function playerLabelColor(sample, baseColor) {
+	if (sample.h <= 0) {
+		return colorDeadPlayer;
+	}
+	return baseColor;
+}
+
+function drawCircularEffect(x, y, radius, alpha, color) {
+	const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+	gradient.addColorStop(0, color.replace("1)", `${0.7 * alpha})`));
+	gradient.addColorStop(0.45, color.replace("1)", `${0.28 * alpha})`));
+	gradient.addColorStop(1, color.replace("1)", "0)"));
+	ctx.fillStyle = gradient;
+	ctx.beginPath();
+	ctx.arc(x, y, radius, 0, Math.PI * 2);
+	ctx.fill();
+}
+
+function drawSparkBurstEffect(x, y, radius, alpha, color, count, seedBase) {
+	drawCircularEffect(x, y, radius * 0.65, alpha, color);
+	ctx.strokeStyle = color.replace("1)", `${0.85 * alpha})`);
+	ctx.lineWidth = 1.5;
+	for (let sparkIndex = 0; sparkIndex < count; sparkIndex++) {
+		const seed = seedBase + (sparkIndex + 1) * 37;
+		const angle = seed * sparkBurstAngleFactor;
+		const start =
+			radius * (0.12 + 0.08 * ((Math.sin(seed * sparkBurstStartFactor) + 1) / 2));
+		const end =
+			radius * (0.55 + 0.35 * ((Math.cos(seed * sparkBurstEndFactor) + 1) / 2));
+		ctx.beginPath();
+		ctx.moveTo(
+			x + Math.cos(angle) * start,
+			y + Math.sin(angle) * start,
+		);
+		ctx.lineTo(
+			x + Math.cos(angle) * end,
+			y + Math.sin(angle) * end,
+		);
+		ctx.stroke();
+	}
+}
+
+function drawExplosionEffect(x, y, radius, alpha, innerColor, outerColor) {
+	const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+	gradient.addColorStop(0, innerColor.replace("1)", `${0.9 * alpha})`));
+	gradient.addColorStop(0.42, outerColor.replace("1)", `${0.6 * alpha})`));
+	gradient.addColorStop(1, outerColor.replace("1)", "0)"));
+	ctx.fillStyle = gradient;
+	ctx.beginPath();
+	ctx.arc(x, y, radius, 0, Math.PI * 2);
+	ctx.fill();
+}
+
+function drawTeleportBurstEffect(x, y, radius, alpha, seedBase) {
+	ctx.fillStyle = teleportEffectColor.replace(
+		"1)",
+		`${teleportEffectCenterAlpha * alpha})`,
+	);
+	ctx.fillRect(
+		x - radius * 0.35,
+		y - radius * 0.35,
+		radius * 0.7,
+		radius * 0.7,
+	);
+	ctx.fillStyle = teleportEffectColor.replace(
+		"1)",
+		`${teleportEffectParticleAlpha * alpha})`,
+	);
+	const gridCols = teleportEffectGridCols;
+	const gridRows = teleportEffectGridRows;
+	const spreadX = radius * teleportEffectSpreadX;
+	const spreadY = radius * teleportEffectSpreadY;
+	const stepX = (spreadX * 2) / gridCols;
+	const stepY = (spreadY * 2) / gridRows;
+	for (let row = 0; row < gridRows; row++) {
+		for (let col = 0; col < gridCols; col++) {
+			const seed = seedBase + row * 97 + col * 53;
+			const fillChance = ((Math.sin(seed * 0.019) * 43758.5453) % 1 + 1) % 1;
+			if (fillChance < teleportEffectFillThreshold) {
+				continue;
+			}
+			const jitterX =
+				(((Math.sin(seed * 0.031) + 1) / 2) - 0.5) *
+				stepX * teleportEffectJitter;
+			const jitterY =
+				(((Math.cos(seed * 0.027) + 1) / 2) - 0.5) *
+				stepY * teleportEffectJitter;
+			const px = x - spreadX + col * stepX + stepX * 0.5 + jitterX;
+			const py = y - spreadY + row * stepY + stepY * 0.5 + jitterY;
+			const size =
+				Math.min(stepX, stepY) *
+				(
+					teleportEffectMinParticleSize +
+					teleportEffectParticleSizeRange *
+						((Math.cos(seed * 0.041) + 1) / 2)
+				);
+			ctx.fillRect(px - size / 2, py - size / 2, size, size);
+		}
+	}
+}
+
+function drawBeamEffect(x0, y0, x1, y1, alpha, color, width) {
+	ctx.strokeStyle = color.replace("1)", `${alpha})`);
+	ctx.lineWidth = width;
+	ctx.lineCap = "round";
+	ctx.beginPath();
+	ctx.moveTo(x0, y0);
+	ctx.lineTo(x1, y1);
+	ctx.stroke();
+}
+
+function drawLightningBeamEffect(
+	x0,
+	y0,
+	x1,
+	y1,
+	alpha,
+	color,
+	width,
+	seedBase,
+) {
+	const dx = x1 - x0;
+	const dy = y1 - y0;
+	const length = Math.hypot(dx, dy);
+	if (length <= 1) {
+		drawBeamEffect(x0, y0, x1, y1, alpha, color, width);
+		return;
+	}
+
+	const nx = -dy / length;
+	const ny = dx / length;
+	const segments = Math.max(
+		lightningBeamMinSegments,
+		Math.min(
+			lightningBeamMaxSegments,
+			Math.round(length / lightningBeamSegmentDivisor),
+		),
+	);
+	const amplitude = Math.max(
+		lightningBeamMinAmplitude,
+		Math.min(
+			lightningBeamMaxAmplitude,
+			length / lightningBeamAmplitudeDivisor,
+		),
+	);
+
+	ctx.strokeStyle = color.replace("1)", `${alpha})`);
+	ctx.lineWidth = width;
+	ctx.lineCap = "round";
+	ctx.lineJoin = "round";
+	ctx.beginPath();
+	ctx.moveTo(x0, y0);
+
+	for (let segmentIndex = 1; segmentIndex < segments; segmentIndex++) {
+		const t = segmentIndex / segments;
+		const baseX = x0 + dx * t;
+		const baseY = y0 + dy * t;
+		const seed = seedBase + segmentIndex * 41;
+		const direction = segmentIndex % 2 === 0 ? -1 : 1;
+		const offsetScale = 0.45 + 0.55 * ((Math.sin(seed * 0.031) + 1) / 2);
+		const offset = direction * amplitude * offsetScale;
+		ctx.lineTo(baseX + nx * offset, baseY + ny * offset);
+	}
+
+	ctx.lineTo(x1, y1);
+	ctx.stroke();
+}
+
+function tempBloodStyle(tempEntity) {
+	if (tempEntity.k === tempEntityLightningBlood) {
+		return {radius: tempBloodLightningRadius, alpha: tempBloodLightningAlpha};
+	}
+	if ((tempEntity.c || 0) >= tempBloodHeavyCountThreshold) {
+		return {radius: tempBloodHeavyRadius, alpha: tempBloodHeavyAlpha};
+	}
+	return {radius: tempBloodDefaultRadius, alpha: tempBloodDefaultAlpha};
+}
+
+function tempImpactStyle(tempEntity) {
+	switch (tempEntity.k) {
+	case tempEntityGunshot:
+		return {
+			radius: tempImpactGunshotRadius,
+			alpha: tempImpactGunshotAlpha,
+			color: tempImpactGunshotColor,
+			sparks: tempImpactGunshotSparks,
+		};
+	case tempEntitySuperSpike:
+		return {
+			radius: tempImpactSuperSpikeRadius,
+			alpha: tempImpactSuperSpikeAlpha,
+			color: tempImpactSuperSpikeColor,
+			sparks: tempImpactSuperSpikeSparks,
+		};
+	default:
+		return {
+			radius: tempImpactDefaultRadius,
+			alpha: tempImpactDefaultAlpha,
+			color: tempImpactDefaultColor,
+			sparks: tempImpactDefaultSparks,
+		};
+	}
+}
+
+function tempExplosionStyle(tempEntity, weapon) {
+	if (weapon === "GL") {
+		return {
+			radius: tempExplosionGrenadeRadius,
+			innerColor: tempExplosionGrenadeInnerColor,
+			outerColor: tempExplosionGrenadeOuterColor,
+		};
+	}
+	if (tempEntity.k === tempEntityTarExplosion) {
+		return {
+			radius: tempExplosionTarRadius,
+			innerColor: tempExplosionTarInnerColor,
+			outerColor: tempExplosionTarOuterColor,
+		};
+	}
+	return {
+		radius: tempExplosionRocketRadius,
+		innerColor: tempExplosionRocketInnerColor,
+		outerColor: tempExplosionRocketOuterColor,
+	};
+}
+
+function matchedExplosionWeapon(tempEntity) {
+	for (const projectileSegment of viewerData.pr || []) {
+		if (Math.abs(projectileSegment.e - tempEntity.t) > explosionMatchTimeWindow) {
+			continue;
+		}
+		const dx = projectileSegment.x2 - tempEntity.x;
+		const dy = projectileSegment.y2 - tempEntity.y;
+		if (
+			(dx * dx) + (dy * dy) >
+			(explosionMatchDistance * explosionMatchDistance)
+		) {
+			continue;
+		}
+		return projectileSegment.w;
+	}
+	return "";
+}
+
+function tempBeamStyle(tempEntity) {
+	switch (tempEntity.k) {
+	case tempEntityLightning2:
+		return {
+			color: tempBeamType2Color,
+			coreColor: tempBeamType2CoreColor,
+			width: tempBeamWidth,
+			coreWidth: tempBeamCoreWidth,
+		};
+	case tempEntityLightning3:
+		return {
+			color: tempBeamType3Color,
+			coreColor: tempBeamType3CoreColor,
+			width: tempBeamWidth,
+			coreWidth: tempBeamCoreWidth,
+		};
+	default:
+		return {
+			color: tempBeamDefaultColor,
+			coreColor: tempBeamDefaultCoreColor,
+			width: tempBeamWidth,
+			coreWidth: tempBeamCoreWidth,
+		};
+	}
+}
+
+function drawTempImpactEffect(tempEntity, age) {
+	if (age < 0 || age > tempImpactEffectDuration) {
+		return;
+	}
+	const pt = worldToPixel(tempEntity.x, tempEntity.y);
+	const style = tempImpactStyle(tempEntity);
+	const progress = age / tempImpactEffectDuration;
+	const alpha = style.alpha * (1 - progress);
+	const radius = style.radius * (0.8 + progress * 0.5);
+	drawSparkBurstEffect(
+		pt.x,
+		pt.y,
+		radius,
+		alpha,
+		style.color,
+		style.sparks,
+		tempEntity.t * 1000,
+	);
+}
+
+function drawTempExplosionEffect(tempEntity, age, weapon) {
+	if (age < 0 || age > tempExplosionEffectDuration) {
+		return;
+	}
+	const pt = worldToPixel(tempEntity.x, tempEntity.y);
+	const style = tempExplosionStyle(tempEntity, weapon);
+	const progress = age / tempExplosionEffectDuration;
+	const alpha = 1 - progress;
+	const radius = style.radius * (0.7 + progress * 0.6);
+	drawExplosionEffect(
+		pt.x,
+		pt.y,
+		radius,
+		alpha,
+		style.innerColor,
+		style.outerColor,
+	);
+}
+
+function drawTempBeamEffect(tempEntity, age) {
+	if (age < 0 || age > tempBeamEffectDuration) {
+		return;
+	}
+	const start = worldToPixel(tempEntity.x, tempEntity.y);
+	const end = worldToPixel(tempEntity.x2, tempEntity.y2);
+	const style = tempBeamStyle(tempEntity);
+	const progress = age / tempBeamEffectDuration;
+	const alpha = 0.9 * (1 - progress);
+	drawLightningBeamEffect(
+		start.x,
+		start.y,
+		end.x,
+		end.y,
+		alpha,
+		style.color,
+		style.width,
+		tempEntity.t * 1000 + tempEntity.k * lightningBeamSeedOffset,
+	);
+	drawLightningBeamEffect(
+		start.x,
+		start.y,
+		end.x,
+		end.y,
+		Math.min(1, alpha + 0.08),
+		style.coreColor,
+		style.coreWidth,
+		tempEntity.t * 1000 + tempEntity.k * lightningBeamSeedOffset,
+	);
+}
+
+function drawTempEntityEffects(now) {
+	const tempEntities = viewerData.te || [];
+	const startIndex = lowerBoundByTime(
+		tempEntities,
+		now - tempEntityEffectMaxDuration,
+	);
+	const endIndex = upperBoundByTime(tempEntities, now);
+
+	for (let i = startIndex; i < endIndex; i++) {
+		const tempEntity = tempEntities[i];
+		const age = now - tempEntity.t;
+		if (
+			tempEntity.k === tempEntitySpike ||
+			tempEntity.k === tempEntitySuperSpike ||
+			tempEntity.k === tempEntityGunshot
+		) {
+			drawTempImpactEffect(tempEntity, age);
+			continue;
+		}
+
+		if (
+			tempEntity.k === tempEntityExplosion ||
+			tempEntity.k === tempEntityTarExplosion
+		) {
+			const weapon = tempEntity.w || "";
+			if (weapon === "") {
+				continue;
+			}
+			drawTempExplosionEffect(tempEntity, age, weapon);
+			continue;
+		}
+
+		if (
+			tempEntity.k === tempEntityLightning1 ||
+			tempEntity.k === tempEntityLightning2 ||
+			tempEntity.k === tempEntityLightning3
+		) {
+			drawTempBeamEffect(tempEntity, age);
+			continue;
+		}
+
+		if (tempEntity.k === tempEntityTeleport) {
+			if (age < 0 || age > teleportEffectDuration) {
+				continue;
+			}
+			const alpha = 1 - (age / teleportEffectDuration);
+			const radius = teleportEffectRadius;
+			const pt = worldToPixel(tempEntity.x, tempEntity.y);
+			drawTeleportBurstEffect(
+				pt.x,
+				pt.y,
+				radius,
+				alpha,
+				tempEntity.t * 1000,
+			);
+			continue;
+		}
+
+		if (
+			tempEntity.k !== tempEntityBlood &&
+			tempEntity.k !== tempEntityLightningBlood
+		) {
+			continue;
+		}
+		if (age < 0 || age > tempBloodEffectDuration) {
+			continue;
+		}
+		const style = tempBloodStyle(tempEntity);
+		const progress = age / tempBloodEffectDuration;
+		const alpha = style.alpha * (1 - progress);
+		const radius = style.radius * (0.85 + progress * 0.5);
+		const pt = worldToPixel(tempEntity.x, tempEntity.y);
+		drawCircularEffect(pt.x, pt.y, radius, alpha, "rgba(180,20,20,1)");
+	}
+}
+
+function drawProjectiles(now) {
+	const projectileSegments = viewerData.pr || [];
+	const startIndex = lowerBoundByTime(
+		projectileSegments,
+		now - projectileSegmentMaxDuration,
+	);
+	const endIndex = upperBoundByTime(projectileSegments, now);
+
+	for (let i = startIndex; i < endIndex; i++) {
+		const projectileSegment = projectileSegments[i];
+		if (now < projectileSegment.t || now > projectileSegment.e) {
+			continue;
+		}
+		const duration = Math.max(projectileSegment.e - projectileSegment.t, 0.001);
+		const progress = Math.min(
+			1,
+			Math.max(0, (now - projectileSegment.t) / duration),
+		);
+		const x =
+			projectileSegment.x +
+			(projectileSegment.x2 - projectileSegment.x) * progress;
+		const y =
+			projectileSegment.y +
+			(projectileSegment.y2 - projectileSegment.y) * progress;
+		const tailProgress = Math.max(0, progress - projectileTailProgressOffset);
+		const tailX =
+			projectileSegment.x +
+			(projectileSegment.x2 - projectileSegment.x) * tailProgress;
+		const tailY =
+			projectileSegment.y +
+			(projectileSegment.y2 - projectileSegment.y) * tailProgress;
+		const startPt = worldToPixel(projectileSegment.x, projectileSegment.y);
+		const endPt = worldToPixel(projectileSegment.x2, projectileSegment.y2);
+		const pt = worldToPixel(x, y);
+		const tailPt = worldToPixel(tailX, tailY);
+		const dirX = endPt.x - startPt.x;
+		const dirY = endPt.y - startPt.y;
+		const length = Math.hypot(dirX, dirY) || 1;
+		let forwardX = dirX / length;
+		let forwardY = dirY / length;
+		if (Math.hypot(dirX, dirY) < projectileDirectionFallbackThreshold) {
+			const fallbackAngle = projectileDirectionFallbackAngle;
+			forwardX = Math.cos(fallbackAngle);
+			forwardY = Math.sin(fallbackAngle);
+		}
+		const sideX = -forwardY;
+		const sideY = forwardX;
+
+		if (projectileSegment.w === "GL") {
+			const grenadeX = pt.x;
+			const grenadeY = pt.y;
+
+			ctx.strokeStyle = `rgba(255,190,120,${grenadeProjectileTailAlpha})`;
+			ctx.lineWidth = 1;
+			ctx.lineCap = "round";
+			ctx.beginPath();
+			ctx.moveTo(tailPt.x, tailPt.y);
+			ctx.lineTo(grenadeX, grenadeY);
+			ctx.stroke();
+
+			ctx.fillStyle = "rgba(170,170,170,1)";
+			ctx.beginPath();
+			ctx.arc(
+				grenadeX,
+				grenadeY,
+				grenadeProjectileRadius,
+				0,
+				Math.PI * 2,
+			);
+			ctx.fill();
+
+			ctx.fillStyle = "rgba(130,24,24,0.95)";
+			ctx.beginPath();
+			ctx.moveTo(
+				grenadeX - sideX * grenadeProjectileRadius * grenadeStripeHalfWidth - forwardX * grenadeStripeHalfLength,
+				grenadeY - sideY * grenadeProjectileRadius * grenadeStripeHalfWidth - forwardY * grenadeStripeHalfLength,
+			);
+			ctx.lineTo(
+				grenadeX - sideX * grenadeProjectileRadius * grenadeStripeHalfWidth + forwardX * grenadeStripeHalfLength,
+				grenadeY - sideY * grenadeProjectileRadius * grenadeStripeHalfWidth + forwardY * grenadeStripeHalfLength,
+			);
+			ctx.lineTo(
+				grenadeX + sideX * grenadeProjectileRadius * grenadeStripeHalfWidth + forwardX * grenadeStripeHalfLength,
+				grenadeY + sideY * grenadeProjectileRadius * grenadeStripeHalfWidth + forwardY * grenadeStripeHalfLength,
+			);
+			ctx.lineTo(
+				grenadeX + sideX * grenadeProjectileRadius * grenadeStripeHalfWidth - forwardX * grenadeStripeHalfLength,
+				grenadeY + sideY * grenadeProjectileRadius * grenadeStripeHalfWidth - forwardY * grenadeStripeHalfLength,
+			);
+			ctx.closePath();
+			ctx.fill();
+
+			ctx.fillStyle = "rgba(240,220,170,0.85)";
+			ctx.beginPath();
+			ctx.arc(
+				grenadeX + forwardX * grenadeHighlightOffset - sideX * grenadeHighlightSideOffset,
+				grenadeY + forwardY * grenadeHighlightOffset - sideY * grenadeHighlightSideOffset,
+				grenadeProjectileRadius * grenadeHighlightRadiusScale,
+				0,
+				Math.PI * 2,
+			);
+			ctx.fill();
+			continue;
+		}
+
+		ctx.strokeStyle = `rgba(255,170,110,${projectileTailAlpha})`;
+		ctx.lineWidth = 1;
+		ctx.lineCap = "round";
+		ctx.beginPath();
+		ctx.moveTo(tailPt.x, tailPt.y);
+		ctx.lineTo(pt.x, pt.y);
+		ctx.stroke();
+
+		const bodyCenterX = pt.x - forwardX * projectileBodyCenterOffset;
+		const bodyCenterY = pt.y - forwardY * projectileBodyCenterOffset;
+		const noseX = bodyCenterX + forwardX * (projectileLength * projectileBodyHalfLength);
+		const noseY = bodyCenterY + forwardY * (projectileLength * projectileBodyHalfLength);
+		const tailCenterX = bodyCenterX - forwardX * (projectileLength * projectileBodyHalfLength);
+		const tailCenterY = bodyCenterY - forwardY * (projectileLength * projectileBodyHalfLength);
+		const noseLeftX = noseX - sideX * projectileWidth * projectileNoseHalfWidth;
+		const noseLeftY = noseY - sideY * projectileWidth * projectileNoseHalfWidth;
+		const noseRightX = noseX + sideX * projectileWidth * projectileNoseHalfWidth;
+		const noseRightY = noseY + sideY * projectileWidth * projectileNoseHalfWidth;
+		const tailLeftX = tailCenterX - sideX * projectileWidth;
+		const tailLeftY = tailCenterY - sideY * projectileWidth;
+		const tailRightX = tailCenterX + sideX * projectileWidth;
+		const tailRightY = tailCenterY + sideY * projectileWidth;
+
+		ctx.fillStyle = "rgba(255,215,150,1)";
+		ctx.beginPath();
+		ctx.moveTo(tailLeftX, tailLeftY);
+		ctx.lineTo(noseLeftX, noseLeftY);
+		ctx.lineTo(noseRightX, noseRightY);
+		ctx.lineTo(tailRightX, tailRightY);
+		ctx.closePath();
+		ctx.fill();
+
+		ctx.fillStyle = "rgba(255,245,210,0.9)";
+		ctx.beginPath();
+		ctx.moveTo(
+			pt.x - sideX * projectileWidth * projectileHighlightHalfWidth - forwardX * projectileLength * projectileHighlightStart,
+			pt.y - sideY * projectileWidth * projectileHighlightHalfWidth - forwardY * projectileLength * projectileHighlightStart,
+		);
+		ctx.lineTo(
+			pt.x - sideX * projectileWidth * projectileHighlightHalfWidth + forwardX * projectileLength * projectileHighlightEnd,
+			pt.y - sideY * projectileWidth * projectileHighlightHalfWidth + forwardY * projectileLength * projectileHighlightEnd,
+		);
+		ctx.lineTo(
+			pt.x + sideX * projectileWidth * projectileHighlightHalfWidth + forwardX * projectileLength * projectileHighlightEnd,
+			pt.y + sideY * projectileWidth * projectileHighlightHalfWidth + forwardY * projectileLength * projectileHighlightEnd,
+		);
+		ctx.lineTo(
+			pt.x + sideX * projectileWidth * projectileHighlightHalfWidth - forwardX * projectileLength * projectileHighlightStart,
+			pt.y + sideY * projectileWidth * projectileHighlightHalfWidth - forwardY * projectileLength * projectileHighlightStart,
+		);
+		ctx.closePath();
+		ctx.fill();
+
+		ctx.fillStyle = "rgba(255,150,90,1)";
+		ctx.beginPath();
+		ctx.arc(tailCenterX, tailCenterY, 1.1, 0, Math.PI * 2);
+		ctx.fill();
+	}
+}
+
+function drawDamageEffects(now) {
+	ctx.font = damageEffectFont;
+	ctx.textAlign = "center";
+	ctx.textBaseline = "alphabetic";
+
+	const damages = viewerData.da || [];
+	const startIndex = lowerBoundByTime(damages, now - damageEffectDuration);
+	const endIndex = upperBoundByTime(damages, now);
+
+	for (let i = startIndex; i < endIndex; i++) {
+		const damage = damages[i];
+		const age = now - damage.t;
+		if (age < 0 || age > damageEffectDuration) {
+			continue;
+		}
+
+		const pt = worldToPixel(damage.x, damage.y);
+		const progress = age / damageEffectDuration;
+		const alpha = 1 - progress;
+		const y = pt.y - 18 - (damageEffectRise * progress);
+
+		ctx.fillStyle = `rgba(255,64,64,${0.95 * alpha})`;
+		ctx.fillText(String(damage.d), pt.x, y);
+	}
+
+	ctx.textAlign = "left";
+}
+
+function deathEffectStyle(weapon) {
+	switch (weapon) {
+	case "RL":
+	case "GL":
+		return {radius: 35, droplets: 20};
+	default:
+		return {radius: 25, droplets: 15};
+	}
+}
+
+function drawDeathEffects(now) {
+	const deaths = viewerData.de || [];
+	const startIndex = lowerBoundByTime(deaths, now - deathEffectDuration);
+	const endIndex = upperBoundByTime(deaths, now);
+
+	for (let i = startIndex; i < endIndex; i++) {
+		const death = deaths[i];
+		const age = now - death.t;
+		if (age < 0 || age > deathEffectDuration) {
+			continue;
+		}
+
+		const pt = worldToPixel(death.x, death.y);
+		const style = deathEffectStyle(death.w);
+		const progress = age / deathEffectDuration;
+		const alpha = 1 - progress;
+		const baseRadius = style.radius * (1 - progress * 0.25);
+		const gradient = ctx.createRadialGradient(
+			pt.x,
+			pt.y,
+			0,
+			pt.x,
+			pt.y,
+			baseRadius,
+		);
+		gradient.addColorStop(0, `rgba(180,20,20,${0.55 * alpha})`);
+		gradient.addColorStop(0.65, `rgba(120,8,8,${0.3 * alpha})`);
+		gradient.addColorStop(1, `rgba(90,0,0,0)`);
+
+		ctx.fillStyle = gradient;
+		ctx.beginPath();
+		ctx.arc(pt.x, pt.y, baseRadius, 0, Math.PI * 2);
+		ctx.fill();
+
+		for (let dropletIndex = 0; dropletIndex < style.droplets; dropletIndex++) {
+			const seed = death.t * 1000 + (dropletIndex + 1) * 97;
+			const angle = seed * 0.173;
+			const distance =
+				(baseRadius * 0.35) +
+				(baseRadius * 0.9) * ((Math.sin(seed * 0.013) + 1) / 2);
+			const dropletX = pt.x + Math.cos(angle) * distance;
+			const dropletY = pt.y + Math.sin(angle) * distance;
+			const dropletRadius =
+				Math.max(1.5, baseRadius * (0.08 + 0.07 * ((Math.cos(seed * 0.021) + 1) / 2)));
+
+			ctx.fillStyle = `rgba(150,14,14,${0.45 * alpha})`;
+			ctx.beginPath();
+			ctx.arc(dropletX, dropletY, dropletRadius, 0, Math.PI * 2);
+			ctx.fill();
+		}
+	}
+}
+
+function sampleYawRadians(sample) {
+	let angle = (-sample.y0 * Math.PI) / 180;
+	if (viewerData.ro) {
+		angle += Math.PI / 2;
+	}
+	return angle;
+}
+
+function hasMarkerPowerup(sample) {
+	return (
+		(sample.g & flagQuad) !== 0 ||
+		(sample.g & flagPent) !== 0 ||
+		(sample.g & flagRing) !== 0
+	);
+}
+
+function drawPlayerFOV(x, y, sample, baseColor) {
+	if (sample.h <= 0) {
+		return;
+	}
+	const fillColor = markerFillColor(sample, baseColor);
+	const angle = sampleYawRadians(sample);
+	const leftAngle = angle - playerFOVHalfAngle;
+	const rightAngle = angle + playerFOVHalfAngle;
+	const leftX = x + Math.cos(leftAngle) * playerFOVLength;
+	const leftY = y + Math.sin(leftAngle) * playerFOVLength;
+	const rightX = x + Math.cos(rightAngle) * playerFOVLength;
+	const rightY = y + Math.sin(rightAngle) * playerFOVLength;
+	const tipX = x + Math.cos(angle) * playerFOVLength;
+	const tipY = y + Math.sin(angle) * playerFOVLength;
+	const gradient = ctx.createRadialGradient(x, y, 0, x, y, playerFOVLength);
+	gradient.addColorStop(
+		0,
+		liftedRGBA(fillColor, playerFOVInnerAlpha, playerFOVInnerColorLift),
+	);
+	gradient.addColorStop(
+		0.48,
+		liftedRGBA(fillColor, playerFOVAlpha * 0.65, playerFOVColorLift),
+	);
+	gradient.addColorStop(
+		1,
+		liftedRGBA(fillColor, 0, playerFOVColorLift),
+	);
+	ctx.fillStyle = gradient;
+	ctx.beginPath();
+	ctx.moveTo(x, y);
+	ctx.lineTo(leftX, leftY);
+	ctx.lineTo(tipX, tipY);
+	ctx.lineTo(rightX, rightY);
+	ctx.closePath();
+	ctx.fill();
+}
+
+function drawPlayerPowerupGlow(x, y, sample, baseColor) {
+	if (!hasMarkerPowerup(sample)) {
+		return;
+	}
+	const glowColor = markerFillColor(sample, baseColor);
+	const gradient = ctx.createRadialGradient(
+		x,
+		y,
+		playerMarkerRadius * 0.7,
+		x,
+		y,
+		playerPowerupGlowRadius,
+	);
+	gradient.addColorStop(0, liftedRGBA(glowColor, playerPowerupGlowAlpha, 0.22));
+	gradient.addColorStop(
+		0.55,
+		liftedRGBA(glowColor, playerPowerupGlowAlpha * 0.38, 0.12),
+	);
+	gradient.addColorStop(1, liftedRGBA(glowColor, 0, 0.08));
+	ctx.fillStyle = gradient;
+	ctx.beginPath();
+	ctx.arc(x, y, playerPowerupGlowRadius, 0, Math.PI * 2);
+	ctx.fill();
+}
+
+function drawPlayers(now) {
+	ctx.font = playerNameFont;
+	ctx.textBaseline = "alphabetic";
+
+	for (const player of viewerData.pl) {
+		const sample = playerSampleAt(player, now);
+		if (!sample) continue;
+		const team = playerTeamName(player);
+		const pt = worldToPixel(sample.x, sample.y);
+		const color = playerColor(team, player);
+		const labelColor = playerLabelColor(sample, color);
+		drawPlayerFOV(pt.x, pt.y, sample, color);
+		drawPlayerPowerupGlow(pt.x, pt.y, sample, color);
+		drawPlayerMarker(pt.x, pt.y, sample, color);
+		drawPlayerLabelAt(pt.x, pt.y, player, labelColor);
+	}
+}
+
+function drawControls() {
+	const layout = controlsBoxLayout;
+	const boxX = viewWidth - layout.boxWidth - controlsMargin;
+	const boxY = viewHeight - layout.boxHeight - controlsMargin;
+
+	ctx.fillStyle = themeHeaderFillColor;
+	ctx.fillRect(boxX, boxY, layout.boxWidth, layout.boxHeight);
+	ctx.fillStyle = themeControlsStrokeColor;
+	ctx.fillRect(boxX, boxY, layout.boxWidth, 1);
+	ctx.fillRect(boxX, boxY + layout.boxHeight - 1, layout.boxWidth, 1);
+	ctx.fillRect(boxX, boxY, 1, layout.boxHeight);
+	ctx.fillRect(boxX + layout.boxWidth - 1, boxY, 1, layout.boxHeight);
+
+	let textY = boxY + controlsPaddingY + controlsTextBaselineOffset;
+	for (const [key, action] of controlsEntries) {
+		ctx.fillStyle = themeTextColor;
+		ctx.fillText(key, boxX + controlsPaddingX, textY);
+		ctx.fillStyle = themeMutedTextColor;
+		ctx.fillText(
+			action,
+			boxX + controlsPaddingX + layout.maxKeyWidth + controlsColumnGap,
+			textY,
+		);
+		textY += controlsLineHeight;
+	}
+}
+
+function measureControlsLayout() {
+	ctx.font = controlsFont;
+	ctx.textBaseline = "alphabetic";
+
+	let maxKeyWidth = 0;
+	let maxActionWidth = 0;
+	for (const [key, action] of controlsEntries) {
+		maxKeyWidth = Math.max(maxKeyWidth, ctx.measureText(key).width);
+		maxActionWidth = Math.max(maxActionWidth, ctx.measureText(action).width);
+	}
+
+	return {
+		maxKeyWidth,
+		boxWidth: Math.ceil(
+			controlsPaddingX * 2 +
+			maxKeyWidth +
+			controlsColumnGap +
+			maxActionWidth,
+		),
+		boxHeight:
+			controlsPaddingY * 2 +
+			controlsLineHeight * controlsEntries.length,
+	};
+}
+
+function fillBaseMapBackground(pixels, mapHeight) {
+	for (let y = 0; y < mapHeight; y++) {
+		for (let x = 0; x < viewerData.w; x++) {
+			const idx = (y * viewerData.w + x) * 4;
+			pixels[idx] = mapBaseRed;
+			pixels[idx + 1] = mapBaseGreen;
+			pixels[idx + 2] = mapBaseBlue;
+			pixels[idx + 3] = mapBaseAlpha;
+		}
+	}
+}
+
+function blendBaseMapPixel(pixels, mask, mapHeight, x, y, r, g, b, a) {
+	if (x < 0 || y < 0 || x >= viewerData.w || y >= mapHeight || a === 0) return;
+	const idx = (y * viewerData.w + x) * 4;
+	const dstR = pixels[idx];
+	const dstG = pixels[idx + 1];
+	const dstB = pixels[idx + 2];
+	const dstA = pixels[idx + 3];
+	const inv = 255 - a;
+	pixels[idx] = Math.round((r * a + dstR * inv) / 255);
+	pixels[idx + 1] = Math.round((g * a + dstG * inv) / 255);
+	pixels[idx + 2] = Math.round((b * a + dstB * inv) / 255);
+	pixels[idx + 3] = Math.min(255, a + Math.round(dstA * inv / 255));
+	mask[y * viewerData.w + x] = 1;
+}
+
+function polygonRasterPoints(polygon) {
+	return polygon.v.map(([x, y]) => {
+		const pt = worldToBasePixel(x, y);
+		return {x: pt.x, y: pt.y - viewerData.hh};
+	});
+}
+
+function polygonScanlineBounds(points, mapHeight) {
+	let minY = points[0].y;
+	let maxY = points[0].y;
+	for (let i = 1; i < points.length; i++) {
+		if (points[i].y < minY) minY = points[i].y;
+		if (points[i].y > maxY) maxY = points[i].y;
+	}
+	return {
+		minY: Math.max(0, minY),
+		maxY: Math.min(mapHeight - 1, maxY),
+	};
+}
+
+function polygonFillColor(polygon) {
+	const color = polygon.c;
+	return {
+		r: Math.round(color[0] + (255 - color[0]) * mapColorLift),
+		g: Math.round(color[1] + (255 - color[1]) * mapColorLift),
+		b: Math.round(color[2] + (255 - color[2]) * mapColorLift),
+		a: Math.round(mapFillAlpha),
+	};
+}
+
+function rasterizeBaseMapPolygon(pixels, mask, mapHeight, polygon) {
+	if (!polygon.v || polygon.v.length < 3) return;
+	const points = polygonRasterPoints(polygon);
+	const bounds = polygonScanlineBounds(points, mapHeight);
+	const color = polygonFillColor(polygon);
+
+	for (let y = bounds.minY; y <= bounds.maxY; y++) {
+		const nodes = [];
+		for (let i = 0; i < points.length; i++) {
+			const j = (i + 1) % points.length;
+			const y0 = points[i].y;
+			const y1 = points[j].y;
+			if (y0 === y1) continue;
+			if ((y0 < y && y1 >= y) || (y1 < y && y0 >= y)) {
+				const x =
+					points[i].x +
+					((y - y0) * (points[j].x - points[i].x)) / (y1 - y0);
+				nodes.push(Math.round(x));
+			}
+		}
+		nodes.sort((a, b) => a - b);
+		for (let i = 0; i + 1 < nodes.length; i += 2) {
+			let x0 = nodes[i];
+			let x1 = nodes[i + 1];
+			if (x0 < 0) x0 = 0;
+			if (x1 >= viewerData.w) x1 = viewerData.w - 1;
+			for (let x = x0; x <= x1; x++) {
+				blendBaseMapPixel(
+					pixels,
+					mask,
+					mapHeight,
+					x,
+					y,
+					color.r,
+					color.g,
+					color.b,
+					color.a,
+				);
+			}
+		}
+	}
+}
+
+function drawBaseMapContour(pixels, mask, mapHeight) {
+	for (let y = 1; y < mapHeight - 1; y++) {
+		for (let x = 1; x < viewerData.w - 1; x++) {
+			if (mask[y * viewerData.w + x] === 0) continue;
+			if (
+				mask[y * viewerData.w + x - 1] !== 0 &&
+				mask[y * viewerData.w + x + 1] !== 0 &&
+				mask[(y - 1) * viewerData.w + x] !== 0 &&
+				mask[(y + 1) * viewerData.w + x] !== 0
+			) {
+				continue;
+			}
+			const idx = (y * viewerData.w + x) * 4;
+			pixels[idx] = Math.round(pixels[idx] * mapContourDarken);
+			pixels[idx + 1] = Math.round(pixels[idx + 1] * mapContourDarken);
+			pixels[idx + 2] = Math.round(pixels[idx + 2] * mapContourDarken);
+			pixels[idx + 3] = mapContourAlpha;
+		}
+	}
+}
+
+function buildBaseMap() {
+	baseMapCanvas = document.createElement("canvas");
+	baseMapCanvas.width = viewerData.w;
+	baseMapCanvas.height = viewerData.h;
+
+	const baseCtx = baseMapCanvas.getContext("2d");
+	baseCtx.fillStyle = themeBackgroundColor;
+	baseCtx.fillRect(
+		0,
+		viewerData.hh,
+		viewerData.w,
+		viewerData.h - viewerData.hh,
+	);
+	const mapHeight = viewerData.h - viewerData.hh;
+	const image = baseCtx.createImageData(viewerData.w, mapHeight);
+	const pixels = image.data;
+	const mask = new Uint8Array(viewerData.w * mapHeight);
+
+	fillBaseMapBackground(pixels, mapHeight);
+	for (const polygon of viewerData.p) {
+		rasterizeBaseMapPolygon(pixels, mask, mapHeight, polygon);
+	}
+	drawBaseMapContour(pixels, mask, mapHeight);
+
+	baseCtx.putImageData(image, 0, viewerData.hh);
+}
+
+// Main frame rendering.
+function drawMap(now) {
+	ctx.fillStyle = themeBackgroundColor;
+	ctx.fillRect(0, 0, viewWidth, viewHeight);
+	ctx.drawImage(
+		baseMapCanvas,
+		0,
+		0,
+		viewerData.w,
+		viewerData.h,
+		mapLayout.x,
+		mapLayout.y,
+		mapLayout.width,
+		mapLayout.height,
+	);
+	drawMapItems(now);
+	drawBackpacks(now);
+	drawDeathEffects(now);
+	drawProjectiles(now);
+	drawPlayers(now);
+	drawTempEntityEffects(now);
+	drawDamageEffects(now);
+}
+
+function markerOutlineColor(sample) {
+	if (sample.h <= 0) return colorDeadPlayer;
+	if ((sample.g & flagQuad) !== 0) return colorQuad;
+	if ((sample.g & flagPent) !== 0) return colorPent;
+	if ((sample.g & flagRing) !== 0) return colorRing;
+	return themeMarkerOutlineColor;
+}
+
+function markerFillColor(sample, baseColor) {
+	if (sample.h <= 0) return colorDeadPlayer;
+	if ((sample.g & flagQuad) !== 0) return colorQuad;
+	if ((sample.g & flagPent) !== 0) return colorPent;
+	if ((sample.g & flagRing) !== 0) return colorRing;
+	return baseColor;
+}
+
+function liftedRGBA(color, alpha, lift) {
+	const match = color.match(/^rgb\((\d+),(\d+),(\d+)\)$/);
+	if (!match) {
+		return color;
+	}
+	const r = Number(match[1]);
+	const g = Number(match[2]);
+	const b = Number(match[3]);
+	const liftedR = Math.round(r + (255 - r) * lift);
+	const liftedG = Math.round(g + (255 - g) * lift);
+	const liftedB = Math.round(b + (255 - b) * lift);
+	return `rgba(${liftedR},${liftedG},${liftedB},${alpha})`;
+}
+
+function drawDiamondMarkerPath(x, y, radius) {
+	ctx.beginPath();
+	ctx.moveTo(x, y - radius);
+	ctx.lineTo(x + radius, y);
+	ctx.lineTo(x, y + radius);
+	ctx.lineTo(x - radius, y);
+	ctx.closePath();
+}
+
+function squareMarkerRadius(radius) {
+	return Math.max(
+		squareMarkerMinRadius,
+		Math.round(radius * squareMarkerRadiusScale),
+	);
+}
+
+function drawSquareMarkerPath(x, y, radius) {
+	const squareRadius = squareMarkerRadius(radius);
+	const size = squareRadius * 2;
+	const left = x - squareRadius;
+	const top = y - squareRadius;
+	const corner = Math.max(
+		3,
+		Math.round(squareRadius / squareMarkerCornerDivisor),
+	);
+	ctx.beginPath();
+	ctx.moveTo(left + corner, top);
+	ctx.lineTo(left + size - corner, top);
+	ctx.quadraticCurveTo(left + size, top, left + size, top + corner);
+	ctx.lineTo(left + size, top + size - corner);
+	ctx.quadraticCurveTo(
+		left + size,
+		top + size,
+		left + size - corner,
+		top + size,
+	);
+	ctx.lineTo(left + corner, top + size);
+	ctx.quadraticCurveTo(left, top + size, left, top + size - corner);
+	ctx.lineTo(left, top + corner);
+	ctx.quadraticCurveTo(left, top, left + corner, top);
+	ctx.closePath();
+}
+
+function drawCircleMarkerPath(x, y, radius) {
+	ctx.beginPath();
+	ctx.arc(x, y, radius, 0, Math.PI * 2);
+}
+
+function fillMarkerPathWithHealth(
+	drawPath,
+	x,
+	y,
+	pathRadius,
+	clipRadius,
+	fillColor,
+	healthRatio,
+) {
+	const clampedHealthRatio = Math.max(0, Math.min(1, healthRatio));
+	if (clampedHealthRatio >= 1) {
+		ctx.fillStyle = fillColor;
+		drawPath(x, y, pathRadius);
+		ctx.fill();
+		return;
+	}
+
+	const top = y - clipRadius;
+	const height = clipRadius * 2;
+	const splitY = top + height * (1 - clampedHealthRatio);
+
+	ctx.save();
+	ctx.beginPath();
+	ctx.rect(x - clipRadius - 1, top - 1, clipRadius * 2 + 2, splitY - top + 1);
+	ctx.clip();
+	ctx.fillStyle = colorDeadPlayer;
+	drawPath(x, y, pathRadius);
+	ctx.fill();
+	ctx.restore();
+
+	ctx.save();
+	ctx.beginPath();
+	ctx.rect(
+		x - clipRadius - 1,
+		splitY,
+		clipRadius * 2 + 2,
+		(y + clipRadius) - splitY + 1,
+	);
+	ctx.clip();
+	ctx.fillStyle = fillColor;
+	drawPath(x, y, pathRadius);
+	ctx.fill();
+	ctx.restore();
+}
+
+function drawPlayerMarker(x, y, sample, color) {
+	const hasRL = (sample.g & flagRL) !== 0;
+	const hasLG = (sample.g & flagLG) !== 0;
+	const hasPowerup =
+		(sample.g & flagQuad) !== 0 ||
+		(sample.g & flagPent) !== 0 ||
+		(sample.g & flagRing) !== 0;
+	const outline = markerOutlineColor(sample);
+	const radius = playerMarkerRadius;
+	const fillColor = markerFillColor(sample, color);
+	const healthRatio = sample.h <= 0 ? 0 : Math.min(sample.h, 100) / 100;
+
+	ctx.strokeStyle = outline;
+	ctx.lineWidth = markerStrokeWidth;
+
+	if (hasRL) {
+		fillMarkerPathWithHealth(
+			drawDiamondMarkerPath,
+			x,
+			y,
+			radius,
+			radius,
+			fillColor,
+			healthRatio,
+		);
+		if (hasPowerup) {
+			drawDiamondMarkerPath(x, y, radius);
+			ctx.stroke();
+		}
+		return;
+	}
+
+	if (hasLG) {
+		fillMarkerPathWithHealth(
+			drawSquareMarkerPath,
+			x,
+			y,
+			radius,
+			squareMarkerRadius(radius),
+			fillColor,
+			healthRatio,
+		);
+		if (hasPowerup) {
+			drawSquareMarkerPath(x, y, radius);
+			ctx.stroke();
+		}
+		return;
+	}
+
+	fillMarkerPathWithHealth(
+		drawCircleMarkerPath,
+		x,
+		y,
+		radius,
+		radius,
+		fillColor,
+		healthRatio,
+	);
+	if (hasPowerup) {
+		drawCircleMarkerPath(x, y, radius);
+		ctx.stroke();
+	}
+}
+
+// Playback loop.
+function advanceTime(nowMs) {
+	if (lastFrameMs === 0) {
+		lastFrameMs = nowMs;
+		return;
+	}
+	if (paused) {
+		lastFrameMs = nowMs;
+		return;
+	}
+	const elapsed = (nowMs - lastFrameMs) / 1000;
+	lastFrameMs = nowMs;
+	currentTime += elapsed * viewerData.ps;
+	if (currentTime >= viewerData.ce) {
+		currentTime = viewerData.ce;
+	}
+}
+
+function seekBy(seconds) {
+	currentTime = clampCurrentTime(currentTime + seconds);
+	updateTimeQuery(true);
+}
+
+function drawCurrentFrame(nowMs) {
+	advanceTime(nowMs);
+	updateTimeQuery();
+	drawMap(currentTime);
+	if (showScores) {
+		drawHeader(currentTime);
+	}
+	drawControls();
+}
+
+function onFrame(nowMs) {
+	frameScheduled = false;
+	drawCurrentFrame(nowMs);
+	if (!paused && currentTime < viewerData.ce) {
+		scheduleFrame();
+	}
+}
+
+function scheduleFrame() {
+	if (frameScheduled) {
+		return;
+	}
+	frameScheduled = true;
+	requestAnimationFrame(onFrame);
+}
+
+window.addEventListener("keydown", event => {
+	if (event.key === "s" || event.key === "S") {
+		event.preventDefault();
+		showScores = !showScores;
+		scheduleFrame();
+		return;
+	}
+	if (event.key === " " || event.code === "Space") {
+		event.preventDefault();
+		paused = !paused;
+		lastFrameMs = performance.now();
+		updateTimeQuery(true);
+		scheduleFrame();
+		return;
+	}
+	if (event.key === "ArrowLeft") {
+		event.preventDefault();
+		seekBy(-seekStepSeconds);
+		scheduleFrame();
+		return;
+	}
+	if (event.key === "ArrowRight") {
+		event.preventDefault();
+		seekBy(seekStepSeconds);
+		scheduleFrame();
+		return;
+	}
+	if (event.key === "ArrowDown") {
+		event.preventDefault();
+		seekBy(-seekLargeStepSeconds);
+		scheduleFrame();
+		return;
+	}
+	if (event.key === "ArrowUp") {
+		event.preventDefault();
+		seekBy(seekLargeStepSeconds);
+		scheduleFrame();
+	}
+});
+
+decodeData().then(() => {
+	buildBaseMap();
+	updateCanvasLayout();
+	currentTime = initialCurrentTime();
+	lastFrameMs = performance.now();
+	updateTimeQuery(true);
+	scheduleFrame();
+});
+
+window.addEventListener("resize", () => {
+	if (!viewerData) {
+		return;
+	}
+	updateCanvasLayout();
+	scheduleFrame();
+});
+</script>
+</body>
+</html>
